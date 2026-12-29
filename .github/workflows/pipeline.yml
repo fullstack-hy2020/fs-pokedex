@@ -14,6 +14,8 @@ permissions:
 jobs:
     simple_deployment_pipeline:
         runs-on: ubuntu-latest
+        outputs:
+          deployment_result: ${{steps.deploy.outcome}}
         steps:
             - uses: actions/checkout@v6
             - uses: actions/setup-node@v6
@@ -39,10 +41,11 @@ jobs:
                 retention-days: 30
               
             - name: Trigger Deployment
+              id: deploy
               env: 
                 COMMIT_MESSAGES: ${{ toJson(github.event.commits.*.message) }}
               if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(join(env.COMMIT_MESSAGES,' '),'#skip')}}
-              run: curl ${{secrets.RENDER_DEPLOY_HOOK}}
+              run: curl --fail --show-error "${{secrets.RENDER_DEPLOY_HOOK}}"
 
    
     tags_release:
@@ -59,11 +62,52 @@ jobs:
                 DEFAULT_BUMP: patch
                 COMMIT_MESSAGES: ${{ toJson(github.event.commits.*.message) }}
               if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(join(env.COMMIT_MESSAGES,' '),'#skip')}}
-              uses: anothrNick/github-tag-action@1.75.0
+              uses: anothrNick/github-tag-action@4ed44965e0db8dab2b466a16da04aec3cc312fd8
 
+    discord_notification:
+        needs: [simple_deployment_pipeline, tags_release]
+        if: always()
+        runs-on: ubuntu-latest
 
-
+        steps:
+            - name: Notify Build Failure
+              if: ${{ needs.simple_deployment_pipeline.result == 'failure' }}
+              uses: sarisia/actions-status-discord@6503b7955d5dbd166d3800b17ebdb5e0cb965443
+              with:
+                webhook: ${{ secrets.DISCORD_WEBHOOK }}
+                status: Failure
+                title: CI/CD Pipeline Failed
+                description: The pipeline or deployment failed. Check GitHub Actions logs.
               
+            - name: Notify Deployment Skipped
+              if: ${{ needs.simple_deployment_pipeline.result == 'success' && needs.simple_deployment_pipeline.outputs.deployment_result == 'skipped' }}
+              uses: sarisia/actions-status-discord@6503b7955d5dbd166d3800b17ebdb5e0cb965443
+              with:
+                webhook: ${{ secrets.DISCORD_WEBHOOK }}
+                status: Success
+                title: "Build Successful - No Deployment"
+                description: "Build and tests passed, but deployment was skipped."
+
+            - name: Notify Deployment Success but Tagging Failed
+              if: ${{ needs.simple_deployment_pipeline.result == 'success' && needs.simple_deployment_pipeline.outputs.deployment_result == 'success' && needs.tags_release.result == 'failure' }}
+              uses: sarisia/actions-status-discord@6503b7955d5dbd166d3800b17ebdb5e0cb965443
+              with:
+                webhook: ${{ secrets.DISCORD_WEBHOOK }}
+                status: Failure
+                title: "Build and Deployment Successful - Tagging Failed"
+                description: "Build, tests, and deployment were successful, but tagging the release failed."
+
+            - name: Notify Deployment and Tagging Success
+              if: ${{ needs.simple_deployment_pipeline.result == 'success' && needs.simple_deployment_pipeline.outputs.deployment_result == 'success' && needs.tags_release.result == 'success' }}
+              uses: sarisia/actions-status-discord@6503b7955d5dbd166d3800b17ebdb5e0cb965443
+              with:
+                webhook: ${{ secrets.DISCORD_WEBHOOK }}
+                status: Success
+                title: "Build and Deployment Successful"
+                description: "Build, tests, deployment, and tagging were successful."
+
+
+
 
 
 
