@@ -9,7 +9,7 @@ on:
     types: [opened, synchronize]
 
 jobs:
-  simple_deployment_pipeline:
+  build_and_test:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -28,11 +28,15 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Run Playwright tests
         run: npm run test:e2e
+  deploy:
+    needs: build_and_test
+    if: ${{ github.event_name == 'push' && !contains(join(github.event.commits.*.message), '#skip') }}
+    runs-on: ubuntu-24.04
+    steps:
       - name: Trigger deployment
-        if: ${{ github.event_name == 'push' && !contains(join(github.event.commits.*.message), '#skip') }}
-        run: curl ${{ secrets.RENDER_DEPLOY_HOOK }}
+        run: curl -fsS "${{ secrets.RENDER_DEPLOY_HOOK }}"
   tag_release:
-    needs: simple_deployment_pipeline
+    needs: deploy
     if: ${{ github.event_name == 'push' && !contains(join(github.event.commits.*.message), '#skip') }}
     runs-on: ubuntu-24.04
     permissions:
